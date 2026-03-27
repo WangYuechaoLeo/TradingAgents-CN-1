@@ -1,0 +1,119 @@
+version: '3.8'
+
+# TradingAgents-CN v1.0.0 Docker Compose配置（与Pro版本共存）
+# 此配置使用共享数据库（docker-compose.db-shared.yml），使用不同的端口避免冲突
+#
+# 使用方法：
+# 1. 先启动共享数据库：docker-compose -f docker-compose.db-shared.yml up -d
+# 2. 启动V1服务：docker-compose -f docker-compose.v1.local.arm.yml up -d
+# 3. 访问: http://localhost:8080
+
+services:
+  # FastAPI后端服务
+  backend:
+    image: hsliup/tradingagents-backend-arm64:latest
+    platform: linux/arm64
+    container_name: tradingagents-v1-backend
+    restart: unless-stopped
+    expose:
+      - "8000"
+    ports:
+      - "8001:8000"  # 对外映射到8001端口，避免与Pro版本8000端口冲突
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    env_file:
+      - .env.v1
+    environment:
+      TZ: "Asia/Shanghai"
+      TRADINGAGENTS_LOG_LEVEL: "INFO"
+      TRADINGAGENTS_LOG_DIR: "/app/logs"
+      TRADINGAGENTS_LOG_FILE: "/app/logs/tradingagents-v1.log"
+      # 连接到宿主机的共享数据库（端口27018和6380）
+      # 使用 host.docker.internal 访问宿主机服务
+      MONGODB_HOST: "host.docker.internal"
+      MONGODB_PORT: "27017"  # 共享MongoDB端口
+      MONGODB_USERNAME: "admin"
+      MONGODB_PASSWORD: "tradingagents123"
+      MONGODB_DATABASE: "tradingagents_v1"  # 使用独立的数据库名称
+      MONGODB_AUTH_SOURCE: "admin"
+      MONGODB_URL: "mongodb://admin:tradingagents123@host.docker.internal:27017/tradingagents_v1?authSource=admin"
+      MONGODB_CONNECTION_STRING: "mongodb://admin:tradingagents123@host.docker.internal:27017/tradingagents_v1?authSource=admin"
+      # Redis配置
+      REDIS_HOST: "host.docker.internal"
+      REDIS_PORT: "6379"  # 共享Redis端口
+      REDIS_PASSWORD: "tradingagents123"
+      REDIS_URL: "redis://:tradingagents123@host.docker.internal:6379/0"  # 使用db 0
+      DOCKER_CONTAINER: "true"
+      # 安全配置
+      JWT_SECRET: "v1-jwt-secret-key-change-in-production-2024"
+      JWT_ALGORITHM: "HS256"
+      ACCESS_TOKEN_EXPIRE_MINUTES: "480"
+      REFRESH_TOKEN_EXPIRE_DAYS: "30"
+      CSRF_SECRET: "v1-csrf-secret-key-change-in-production-2024"
+      BCRYPT_ROUNDS: "12"
+      # CORS配置
+      CORS_ORIGINS: "*"
+      # AI模型API密钥（从.env.v1文件读取）
+      DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY}"
+      DASHSCOPE_ENABLED: "${DASHSCOPE_ENABLED:-false}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY}"
+      DEEPSEEK_ENABLED: "${DEEPSEEK_ENABLED:-false}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY}"
+      OPENAI_ENABLED: "${OPENAI_ENABLED:-false}"
+      GOOGLE_API_KEY: "${GOOGLE_API_KEY}"
+      GOOGLE_ENABLED: "${GOOGLE_ENABLED:-false}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
+      OPENROUTER_ENABLED: "${OPENROUTER_ENABLED:-false}"
+      # 数据源API密钥
+      TUSHARE_TOKEN: "${TUSHARE_TOKEN}"
+      TUSHARE_ENABLED: "${TUSHARE_ENABLED:-false}"
+      AKSHARE_ENABLED: "${AKSHARE_ENABLED:-true}"
+      BAOSTOCK_ENABLED: "${BAOSTOCK_ENABLED:-true}"
+      FINNHUB_API_KEY: "${FINNHUB_API_KEY}"
+      FINNHUB_ENABLED: "${FINNHUB_ENABLED:-false}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # 允许容器访问宿主机
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Vue 3前端服务
+  frontend:
+    image: hsliup/tradingagents-frontend-arm64:latest
+    platform: linux/arm64
+    container_name: tradingagents-v1-frontend
+    restart: unless-stopped
+    expose:
+      - "80"
+    environment:
+      TZ: "Asia/Shanghai"
+      # 前端通过 Nginx 代理访问后端
+      VITE_API_BASE_URL: "/api"
+    depends_on:
+      - backend
+
+  # Nginx 反向代理
+  nginx:
+    image: nginx:alpine
+    platform: linux/arm64
+    container_name: tradingagents-v1-nginx
+    restart: unless-stopped
+    ports:
+      - "8080:80"  # 对外映射到8080端口，避免与Pro版本80端口冲突
+    volumes:
+      - ./nginx/nginx.v1.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - frontend
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+# 注意：不创建独立的网络，使用默认网络即可
